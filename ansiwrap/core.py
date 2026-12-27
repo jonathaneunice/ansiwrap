@@ -62,13 +62,27 @@ class _ANSITextWrapper(a_textwrap.TextWrapper):
         for word in self.wordsep_simple_re.split(text):
             if not word:
                 continue
-            if "-" in word:
-                pieces = super()._split(strip_color(word))
-                for piece in pieces[:-1]:
-                    cut = _raw_index(word, len(piece))
-                    chunks.append(word[:cut])
-                    word = word[cut:]
-            chunks.append(word)
+            if "-" not in word:
+                chunks.append(word)
+                continue
+            if "\x1b[" not in word:
+                chunks.extend(super()._split(word))
+                continue
+
+            # Walk the escapes once instead of scanning and copying the
+            # remaining suffix at every hyphen.
+            pieces = super()._split(strip_color(word))
+            escapes = ANSIRE.finditer(word)
+            escape = next(escapes, None)
+            start = 0
+            for piece in pieces[:-1]:
+                cut = start + len(piece)
+                while escape is not None and escape.start() < cut:
+                    cut += escape.end() - escape.start()
+                    escape = next(escapes, None)
+                chunks.append(word[start:cut])
+                start = cut
+            chunks.append(word[start:])
         return chunks
 
     def _handle_long_word(

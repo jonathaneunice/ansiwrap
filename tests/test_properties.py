@@ -291,6 +291,8 @@ def test_shorten_preserves_prefix_styles(text, width):
         ("\x1b[32mabc\x1b[31mdef\x1b[0m", 1),
         ("ab\x1b[32mc-defghij\x1b[0m", 5),
         ("\x1b[31mnode\x1b[34m-module\x1b[0m", 3),
+        ("\x1b[31mab-\x1b[32mcd-ef\x1b[0m-gh-ij", 4),
+        ("\x1b[31mintro\x1b[0m ab-cd-ef-gh-ij", 6),
     ],
 )
 def test_break_long_words_preserves_layout_and_style(text, width):
