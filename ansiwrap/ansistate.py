@@ -17,7 +17,7 @@ class ANSIState:
         self.style = style
         self.seen: list[str] = []
 
-    def consume(self, code: str) -> None:
+    def consume(self, code: str, *, strict: bool = True) -> None:
         """
         Accept a code and update the current state to reflect its impact.
         """
@@ -31,6 +31,11 @@ class ANSIState:
         vals = [int(v or 0) for v in code.rstrip("m").split(";")]
         while vals:
             top = vals.pop(0)
+            if not strict and top in (38, 48):
+                # Count the mode plus its palette index or RGB components.
+                required = {5: 2, 2: 4}.get(vals[0]) if vals else None
+                if required is None or len(vals) < required:
+                    return
             if top == 0:
                 self.fg = None
                 self.bg = None

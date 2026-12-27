@@ -384,3 +384,19 @@ def test_shorten_trivial():
     assert shorten("", 79) == ""
     assert shorten(" ", 50) == ""
     assert shorten("   ", 55) == ""
+
+
+def test_malformed_extended_colors():
+    """Ignore malformed colors while carrying valid state across lines."""
+    red = "\x1b[31m"
+    reset = "\x1b[0m"
+    for color in (38, 48):
+        for suffix in ("", ";5", ";2", ";2;10", ";2;10;20", ";99"):
+            first = f"{red}\x1b[{color}{suffix}mone"
+            second = "two" + reset
+            text = first + " " + second
+            expected = [first + reset, red + second]
+            assert ansi_terminate_lines([first, second]) == expected
+            assert wrap(text, 3) == expected
+            assert fill(text, 3) == "\n".join(expected)
+            assert shorten(first + " two three", 9) == first + " [...]" + reset

@@ -104,7 +104,7 @@ def ansi_terminate_lines(lines: Iterable[str]) -> list[str]:
     end_code: str | None = None
     for line in lines:
         for code in ANSIRE.findall(line):
-            state.consume(code)
+            state.consume(code, strict=False)
         if end_code:
             line = end_code + line
         end_code = state.code()
