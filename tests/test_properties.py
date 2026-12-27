@@ -11,9 +11,7 @@ these add breadth via Hypothesis-generated inputs.
 Generator note
 --------------
 SGR is applied around whole words (or left open across words), not injected
-between letters. Mid-word CSI combined with ``break_long_words`` is a known
-limitation of the current textwrap-len monkey-patch approach; see
-``test_known_limitation_midword_csi_break_long_words``.
+between letters. The focused long-word examples cover both placements.
 """
 
 from __future__ import annotations
@@ -109,8 +107,7 @@ def ansi_text(draw, max_words=35):
     Colored prose with CSI only at word boundaries.
 
     Styles may span multiple words (unterminated until a later reset), which
-    exercises reopen/reset across wrap lines without hitting the mid-word
-    break_long_words limitation.
+    exercises reopen/reset across wrap lines.
     """
     n_words = draw(st.integers(min_value=1, max_value=max_words))
     parts: list[str] = []
@@ -171,27 +168,16 @@ def _expected_styled_from_plain_layout(text: str, plain_lines: list[str]):
 # --- layout properties ------------------------------------------------------
 
 
-def _words_fit(plain: str, width: int) -> bool:
-    """
-    Return True if no whitespace-delimited word exceeds ``width``.
-
-    Used to ``assume`` away cases that hit the mid-word
-    ``break_long_words`` CSI limitation.
-    """
-    return all(len(w) <= width for w in plain.split() if w)
-
-
 @given(text=ansi_text(), width=widths)
 @settings(max_examples=80, deadline=None)
 def test_layout_matches_textwrap_wrap(text, width):
     """
     Assert ``wrap`` line text matches ``textwrap.wrap`` after stripping CSI.
 
-    Also checks ``ansilen`` equals plain line length. Skips overlong words.
+    Also checks ``ansilen`` equals plain line length.
     """
     plain = strip_color(text)
     assume(plain.strip())
-    assume(_words_fit(plain, width))
     clean = textwrap.wrap(plain, width)
     colored = wrap(text, width)
     assert [strip_color(line) for line in colored] == clean
@@ -204,11 +190,10 @@ def test_layout_matches_textwrap_fill(text, width):
     """
     Assert ``fill`` matches ``textwrap.fill`` on CSI-stripped content.
 
-    Skips empty/whitespace-only inputs and overlong words.
+    Skips empty/whitespace-only inputs.
     """
     plain = strip_color(text)
     assume(plain.strip())
-    assume(_words_fit(plain, width))
     assert strip_color(fill(text, width)) == textwrap.fill(plain, width)
 
 
@@ -223,14 +208,11 @@ def test_layout_with_indents(text, width, initial, subsequent):
     """
     Assert unified ``indent=(initial, subsequent)`` matches textwrap indents.
 
-    Requires width greater than both indents and words that fit the content
-    column budget.
+    Requires width greater than both indents.
     """
     plain = strip_color(text)
     assume(plain.strip())
     assume(width > initial and width > subsequent)
-    # Content column budget is reduced by the larger indent.
-    assume(_words_fit(plain, width - max(initial, subsequent)))
     kw = {
         "initial_indent": " " * initial,
         "subsequent_indent": " " * subsequent,
@@ -254,7 +236,6 @@ def test_wrap_preserves_rendered_content_styles(text, width):
     """
     plain = strip_color(text)
     assume(plain.strip())
-    assume(_words_fit(plain, width))
     clean = textwrap.wrap(plain, width)
     assume(clean)
     expected = _expected_styled_from_plain_layout(text, clean)
@@ -273,7 +254,6 @@ def test_each_wrapped_line_resets_when_styled(text, width):
     """
     plain = strip_color(text)
     assume(plain.strip())
-    assume(_words_fit(plain, width))
     for line in wrap(text, width):
         rendered = styled_chars(line)
         if not rendered:
@@ -303,26 +283,35 @@ def test_shorten_preserves_prefix_styles(text, width):
     assert got[:n_kept] == src_content[:n_kept]
 
 
-# --- known limitation (documented, not silently ignored) --------------------
-
-
-@pytest.mark.xfail(
-    reason=(
-        "break_long_words slices by raw string index; mid-word CSI makes "
-        "visible layout diverge from textwrap on the stripped string. "
-        "Width-1 Unicode / wcwidth is a separate future gap."
-    ),
-    strict=True,
+@pytest.mark.parametrize(
+    ("text", "width"),
+    [
+        ("a a" + "".join(f"\x1b[0m{c}" for c in "aaaaaaaaa"), 8),
+        ("\x1b[32m" + "#" * 350 + "\x1b[31m" + "#" * 350 + "\x1b[0m", 60),
+        ("\x1b[32mabc\x1b[31mdef\x1b[0m", 1),
+        ("ab\x1b[32mc-defghij\x1b[0m", 5),
+        ("\x1b[31mnode\x1b[34m-module\x1b[0m", 3),
+        ("\x1b[31mab-\x1b[32mcd-ef\x1b[0m-gh-ij", 4),
+        ("\x1b[31mintro\x1b[0m ab-cd-ef-gh-ij", 6),
+    ],
 )
-def test_known_limitation_midword_csi_break_long_words():
+def test_break_long_words_preserves_layout_and_style(text, width):
     """
-    Document that mid-word CSI breaks layout vs stripped textwrap.
+    Match textwrap's visible breaks without cutting through control sequences.
 
-    Strict xfail: ``break_long_words`` slices by raw index, so visible
-    breaks diverge when CSI sits between letters of a long word.
+    Exercise changes of style at the start and inside a long word.
     """
-    # After strip: 'a aaaaaaaaa' wraps at width 8 to ['a aaaaaa', 'aaa'].
-    # With CSI between letters, ansiwrap currently yields different breaks.
-    text = "a a" + "".join(f"\x1b[0m{c}" for c in "aaaaaaaaa")
-    plain = strip_color(text)
-    assert [strip_color(line) for line in wrap(text, 8)] == textwrap.wrap(plain, 8)
+    lines = wrap(text, width)
+    assert [strip_color(line) for line in lines] == textwrap.wrap(strip_color(text), width)
+    assert content_chars("\n".join(lines)) == content_chars(text)
+
+
+def test_indent_wider_than_line_consumes_trailing_reset():
+    """
+    Keep the final reset with the word when textwrap forces one letter per line.
+
+    The reset alone has no visible characters to consume on a later line.
+    """
+    lines = wrap("\x1b[32mabc\x1b[0m", 1, indent=2)
+    assert [strip_color(line) for line in lines] == ["  a", "  b", "  c"]
+    assert all(final_style(line).is_default() for line in lines)

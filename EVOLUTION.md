@@ -73,9 +73,8 @@ Strip/corpus test work in `tests/TESTING.md` should follow that contract.
 
 ### Mid-word CSI + `break_long_words`
 
-Known limitation of len-monkey-patch + raw-index slicing. Fix or formally
-scope in README; keep the xfail until then. Details and test plan:
-`tests/TESTING.md`.
+The wrapper translates visible word breaks back to raw indices. See
+`tests/TESTING.md` for the regression cases.
 
 ### Display width / Unicode
 
@@ -90,8 +89,7 @@ user docs should state the current limitation until then.
 README is clear on the core idea but should eventually cover:
 
 1. Unified `indent` on `wrap` / `fill` (and `shorten` policy once decided).
-2. Known limitations: mid-word CSI + `break_long_words`; width = code points
-   not display columns.
+2. Width is measured in code points. Terminal display columns may differ.
 3. Supported CSI surface (SGR + EL today).
 4. Python 3.10+, zero runtime dependencies (for 0.8.x / `textwrap3` upgraders).
 5. **`_textwrap` loading strategy** — expand the in-code comment into a short
