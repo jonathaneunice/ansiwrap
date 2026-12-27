@@ -45,16 +45,12 @@ These are valuable regression anchors. They should stay.
    `ANSIState` lived beside behavioral tests, blurring what is contract vs
    implementation.
 
-### Known product limitation (surfaced by new tests)
+### Long words containing CSI
 
-`textwrap`’s `break_long_words` path slices by **raw string index**. When
-CSI sits inside a word (or a colored word is longer than `width`), visible
-layout can diverge from `textwrap` on the stripped string. ansiwrap’s
-`len` monkey-patch fixes *measurement* of whole chunks, not *where*
-`break_long_words` cuts.
-
-This is documented as a strict xfail:
-`test_known_limitation_midword_csi_break_long_words`.
+The wrapper uses the host's `textwrap` to choose the visible break point,
+then maps it back to the original chunk. The regression test
+`test_break_long_words_preserves_layout_and_style` checks the visible
+line breaks and per-character styles, including a one-character width.
 
 A related gap: display width is Python `len()` after strip (every code
 point counts as 1). East Asian wide characters, emoji, and combining marks
@@ -100,9 +96,8 @@ Hypothesis generators build colored prose with CSI at **word boundaries**
 | Trailing reset when a line ends mid-style | `final_style(line)` is default |
 | `shorten` prefix styles | Kept content matches source style prefix |
 
-Generators `assume` away overlong words so tests do not trip the
-`break_long_words` limitation on every run; that case is pinned separately
-as xfail.
+The generators exercise words that exceed the available width, including
+lines where indentation reduces the space left for text.
 
 ### Dependencies
 
@@ -117,16 +112,10 @@ shape (summary line, blank line, body), including helpers and tests.
 
 Rough priority order:
 
-### 1. Fix or formally scope the mid-word / long-word CSI bug
+### 1. Expand mid-word coverage
 
-Either:
-
-- Implement CSI-aware `break_long_words` (or disable breaking inside CSI and
-  document the policy), then flip the xfail to a real test; or
-- Document as a known limitation in the README and keep the xfail as the
-  contract.
-
-Until then, property generators correctly avoid that region.
+Generate style transitions at arbitrary positions inside words to
+complement the fixed regression cases.
 
 ### 2. Real-world corpus (deferred on purpose in the first pass)
 
@@ -196,8 +185,7 @@ dependency, but as occasional differential tests.
    style**.
 3. Keep a **small set of human goldens**; grow breadth with generators and
    corpora, not more exact CSI strings.
-4. Treat mid-word CSI + `break_long_words` and wide Unicode as **named
-   gaps**, not silent assumptions.
+4. Document how code-point length differs from terminal display width.
 5. Leave existing behavioral tests intact when adding new layers; isolate
    or deprecate low-level tests rather than rewriting history in place.
 
@@ -208,5 +196,4 @@ dependency, but as occasional differential tests.
 - Hypothesis layout + style properties in `test_properties.py`.
 - Bright FG/BG (90–97, 100–107) handled in `ANSIState` and the render
   oracle; covered by low-level, golden wrap, and Hypothesis openers.
-- Suite: existing tests + new properties green; one strict xfail for the
-  mid-word CSI / `break_long_words` limitation.
+- The former mid-word CSI xfail now runs as a regression test.

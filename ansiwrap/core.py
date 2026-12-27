@@ -40,6 +40,63 @@ def ansilen(s: Any) -> int:
 a_textwrap.len = ansilen
 
 
+def _raw_index(chunk: str, cut: int) -> int:
+    """Translate a visible character offset to a slice boundary in the original word."""
+    for match in ANSIRE.finditer(chunk):
+        if match.start() >= cut:
+            break
+        cut += match.end() - match.start()
+    return cut
+
+
+class _ANSITextWrapper(a_textwrap.TextWrapper):
+    """Let the host textwrap choose long-word breaks in visible characters."""
+
+    def _split(self, text: str) -> list[str]:
+        if not self.break_on_hyphens or "-" not in text or "\x1b[" not in text:
+            return super()._split(text)
+
+        # A style change beside a hyphen can hide the adjacent letters from
+        # textwrap's word separator. Split those words by their visible text.
+        chunks = []
+        for word in self.wordsep_simple_re.split(text):
+            if not word:
+                continue
+            if "-" in word:
+                pieces = super()._split(strip_color(word))
+                for piece in pieces[:-1]:
+                    cut = _raw_index(word, len(piece))
+                    chunks.append(word[:cut])
+                    word = word[cut:]
+            chunks.append(word)
+        return chunks
+
+    def _handle_long_word(
+        self, reversed_chunks: list[str], cur_line: list[str], cur_len: int, width: int
+    ) -> None:
+        chunk = reversed_chunks[-1]
+        if not self.break_long_words or "\x1b[" not in chunk:
+            return super()._handle_long_word(reversed_chunks, cur_line, cur_len, width)
+
+        # Delegate hyphenation and available-space decisions to the stdlib.
+        # Its slice indices refer to the stripped word, so map the cut back
+        # to the original without splitting an escape sequence.
+        visible = [strip_color(chunk)]
+        before = len(cur_line)
+        super()._handle_long_word(visible, cur_line, cur_len, width)
+        if len(cur_line) == before:
+            return
+        # Keep trailing resets with the last visible character, including
+        # when indentation leaves no space and textwrap forces one character.
+        if not visible or not visible[0]:
+            cur_line[-1] = reversed_chunks.pop()
+            return
+
+        cut = _raw_index(chunk, len(cur_line[-1]))
+        cur_line[-1] = chunk[:cut]
+        reversed_chunks[-1] = chunk[cut:]
+
+
 def _unified_indent(kwargs: dict[str, Any]) -> dict[str, Any]:
     """
     Private helper. If kwargs has an ``indent`` parameter, that is
@@ -72,7 +129,7 @@ def wrap(s: str, width: int = 70, **kwargs: Any) -> list[str]:
     ``initial_indent`` and ``subsequent_indent`` parameters at the same time.
     """
     kwargs = _unified_indent(kwargs)
-    wrapped = a_textwrap.wrap(s, width, **kwargs)
+    wrapped = _ANSITextWrapper(width=width, **kwargs).wrap(s)
     return ansi_terminate_lines(wrapped)
 
 
@@ -118,7 +175,7 @@ def shorten(text: str, width: int, **kwargs: Any) -> str:
     """
     Collapse and truncate the given text to fit in the given width.
     """
-    w = a_textwrap.TextWrapper(width=width, max_lines=1, **kwargs)
+    w = _ANSITextWrapper(width=width, max_lines=1, **kwargs)
     unterm = w.wrap(" ".join(text.strip().split()))
     if not unterm:
         return ""
