@@ -47,3 +47,25 @@ It also exports several other functions:
 * ``strip_color`` (removes ANSI control codes from a string)
 
 See also the enclosed ``demo.py``.
+
+Keeping existing line breaks
+----------------------------
+
+``fill`` treats its input as one paragraph. Setting ``replace_whitespace=False``
+keeps newline characters, but the wrapper still counts them as whitespace
+within that paragraph. To restart the width calculation at each newline,
+split the text first.
+
+Each wrapped line resets active styles so that printing it on its own won't
+color whatever comes next. If a color spans a newline, pass all the original
+lines through ``ansi_terminate_lines`` together before calling ``fill``.
+That reopens the color on the next line, even across separate calls::
+
+    from ansiwrap import ansi_terminate_lines, fill, strip_color
+
+    text = "\x1b[31mone two\nred\x1b[0m end\n"
+    lines = ansi_terminate_lines(text.split("\n"))
+    result = "\n".join(fill(line, width=5) for line in lines)
+
+    assert strip_color(result) == "one\ntwo\nred\nend\n"
+    assert result.split("\n")[2].startswith("\x1b[31mred")
