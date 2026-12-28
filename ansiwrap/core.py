@@ -10,6 +10,13 @@ from ansiwrap.ansistate import ANSIState
 __all__ = "wrap fill shorten strip_color ansilen ansi_terminate_lines".split()
 
 ANSIRE = re.compile(r"\x1b\[(K|.*?m)")
+_LINK = re.compile(r"\x1b\]8;[^;\x00-\x1f]*;([^\x00-\x1f]*)(\x1b\\|\a)")
+_LINK_SGR = re.compile(r"\x1b\[(K|[0-9;]*m)")
+_LINK_CONTROL = re.compile(_LINK.pattern + "|" + _LINK_SGR.pattern)
+
+
+def _close_link(opener: str) -> str:
+    return "\x1b]8;;" + ("\a" if opener.endswith("\a") else "\x1b\\")
 
 
 def strip_color(s: str) -> str:
@@ -21,7 +28,8 @@ def strip_color(s: str) -> str:
     Those include ``\\x1b[K`` (aka EL or erase to end of line) and ``\\x1b[m``
     a terse version of the more common ``\\x1b[0m``.
     """
-    return ANSIRE.sub("", s)
+    pattern = _LINK_CONTROL if "\x1b]8;" in s else ANSIRE
+    return pattern.sub("", s)
 
 
 def ansilen(s: Any) -> int:
@@ -33,7 +41,7 @@ def ansilen(s: Any) -> int:
     use len() for non-string measures.
     """
     if isinstance(s, str):
-        return len(ANSIRE.sub("", s))
+        return len(strip_color(s))
     return len(s)
 
 
@@ -61,6 +69,57 @@ def _unified_indent(kwargs: dict[str, Any]) -> dict[str, Any]:
     return unified
 
 
+def _wrap_links(text: str, wrapper: a_textwrap.TextWrapper, collapse: bool = False) -> list[str]:
+    """Wrap visible captions first, then restore controls in source order."""
+    # Every non-space character survives wrapping in order until truncation.
+    # Attach runs of controls before the next character, or to the previous
+    # one when followed by whitespace (e.g. a reset before a line break).
+    glyphs: list[str] = []
+    pending = []
+    for token in re.finditer(_LINK_CONTROL.pattern + r"|\S|\s+", text):
+        value = token[0]
+        if token.lastindex:
+            pending.append(value)
+            if token[1] == "" and glyphs:
+                glyphs[-1] += "".join(pending)
+                pending.clear()
+        elif value.isspace():
+            if pending and glyphs and not pending[0].startswith("\x1b]8;"):
+                glyphs[-1] += "".join(pending)
+                pending.clear()
+        else:
+            glyphs.append("".join(pending) + value)
+            pending.clear()
+    if glyphs and pending:
+        glyphs[-1] += "".join(pending)
+
+    # A zero-width suffix distinguishes a truncation marker from identical
+    # caption text. This code cannot occur in the stripped input.
+    marker = "\x1b[K"
+    if wrapper.max_lines is not None:
+        wrapper.placeholder += marker
+    plain = strip_color(text)
+    lines = wrapper.wrap(" ".join(plain.split()) if collapse else plain)
+    characters = iter(glyphs)
+    indents = []
+    suffix = ""
+    for i, line in enumerate(lines):
+        indent = wrapper.initial_indent if i == 0 else wrapper.subsequent_indent
+        indents.append(indent)
+        body = line[len(indent) :]
+        if body.endswith(marker):
+            suffix = wrapper.placeholder
+            if not body.endswith(suffix):
+                suffix = suffix.lstrip()
+            body = body[: -len(suffix)]
+            suffix = suffix.removesuffix(marker)
+        lines[i] = "".join(c if c.isspace() else next(characters) for c in body)
+    result = [indent + line for indent, line in zip(indents, ansi_terminate_lines(lines))]
+    if result:
+        result[-1] += suffix
+    return result
+
+
 def wrap(s: str, width: int = 70, **kwargs: Any) -> list[str]:
     """
     Wrap a single paragraph of text, returning a list of wrapped lines.
@@ -71,6 +130,9 @@ def wrap(s: str, width: int = 70, **kwargs: Any) -> list[str]:
     2. Accepts a unified ``indent`` parameter that, if present, sets the
     ``initial_indent`` and ``subsequent_indent`` parameters at the same time.
     """
+    if _LINK.search(s):
+        return _wrap_links(s, a_textwrap.TextWrapper(width=width, **_unified_indent(kwargs)))
+
     kwargs = _unified_indent(kwargs)
     wrapped = a_textwrap.wrap(s, width, **kwargs)
     return ansi_terminate_lines(wrapped)
@@ -102,8 +164,16 @@ def ansi_terminate_lines(lines: Iterable[str]) -> list[str]:
     state = ANSIState()
     term_lines: list[str] = []
     end_code: str | None = None
+    link = ""
     for line in lines:
-        for code in ANSIRE.findall(line):
+        if link:
+            line = link + line
+        for match in _LINK.finditer(line):
+            link = match[0] if match[1] else ""
+        if link:
+            line += _close_link(link)
+        sgr = _LINK_SGR if "\x1b]8;" in line else ANSIRE
+        for code in sgr.findall(line):
             state.consume(code)
         if end_code:
             line = end_code + line
@@ -119,6 +189,9 @@ def shorten(text: str, width: int, **kwargs: Any) -> str:
     Collapse and truncate the given text to fit in the given width.
     """
     w = a_textwrap.TextWrapper(width=width, max_lines=1, **kwargs)
+    if _LINK.search(text):
+        lines = _wrap_links(text, w, collapse=True)
+        return lines[0] if lines else ""
     unterm = w.wrap(" ".join(text.strip().split()))
     if not unterm:
         return ""
